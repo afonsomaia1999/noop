@@ -741,6 +741,9 @@ final class AppModel: ObservableObject {
         // not scored yet and only reached Health on some later foreground. This is the first moment they
         // exist. The bridge coalesces a call that lands during an in-flight write-back.
         await healthWriteBack?()
+        // Personal-trainer fork: refresh the CSV summary in the Backup & Sync folder (iCloud) as well.
+        // Forced, because this is the pass that first produces today's scores.
+        await CloudSummaryExport.writeIfEnabled(repo: repo, force: true)
         #endif
     }
 
@@ -781,6 +784,9 @@ final class AppModel: ObservableObject {
         // raced the data it was meant to publish and last night's sleep reached Health an app-open late.
         // Set by StrandiOSApp; nil on macOS and in tests, where there is no bridge.
         await healthWriteBack?()
+        // Personal-trainer fork: same "new data landed" signal, for the CSV summary in the Backup & Sync
+        // folder. Throttled inside (CloudSummaryExport.minIntervalMs).
+        await CloudSummaryExport.writeIfEnabled(repo: repo)
         #endif
     }
 

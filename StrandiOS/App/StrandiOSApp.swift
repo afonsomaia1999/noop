@@ -410,6 +410,8 @@ struct StrandiOSApp: App {
                 // into Apple Health. Gated inside writeIfEnabled on the opt-in default (OFF) — a
                 // no-op until the user turns on Shortcuts Export.
                 Task { await ShortcutHealthExport.writeIfEnabled(repo: model.repo) }
+                // Personal-trainer fork: refresh the CSV summary in the Backup & Sync folder (throttled).
+                Task { await CloudSummaryExport.writeIfEnabled(repo: model.repo) }
             }
         }
     }

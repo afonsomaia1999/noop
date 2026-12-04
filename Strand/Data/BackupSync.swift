@@ -330,6 +330,24 @@ enum FolderBackup {
         return true
     }
 
+    /// Personal-trainer fork: copy a small file (the CSV summary) into the bookmarked folder under a fixed
+    /// name, replacing the previous copy. Coordinated write, so an iCloud Drive / Files-provider folder sees
+    /// one complete new version and uploads it. Never touches snapshots; returns true when the file landed.
+    @discardableResult
+    static func writeFile(_ source: URL, named name: String) -> Bool {
+        guard let folder = resolveFolder(), let data = try? Data(contentsOf: source) else { return false }
+        let scoped = folder.startAccessingSecurityScopedResource()
+        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+        let dest = folder.appendingPathComponent(name)
+        var wrote = false
+        var coordinationError: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: dest, options: .forReplacing,
+                                       error: &coordinationError) { url in
+            wrote = (try? data.write(to: url, options: .atomic)) != nil
+        }
+        return wrote && coordinationError == nil
+    }
+
     /// Best-effort retention: delete snapshots beyond `keepCount`. Listing failures are ignored, and
     /// non-snapshot files in the folder are never touched (only files matching the backup scheme).
     private static func prune(in folder: URL) {

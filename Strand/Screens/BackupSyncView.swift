@@ -13,6 +13,9 @@ struct BackupSyncView: View {
     @State private var lastMs = FolderBackup.lastBackupMs
     @State private var keep = FolderBackup.keepCount
     @State private var busy = false
+    // Personal-trainer fork: the always-current CSV summary (CloudSummaryExport).
+    @State private var summaryOn = CloudSummaryExport.enabled
+    @State private var summaryLastMs = CloudSummaryExport.lastWriteMs
 
     // Result alert (backup outcome / restore outcome).
     @State private var alertTitle = ""
@@ -34,6 +37,7 @@ struct BackupSyncView: View {
             VStack(alignment: .leading, spacing: NoopMetrics.sectionGap) {
                 folderCard
                 autoCard
+                summaryCard
                 restoreCard
             }
         }
@@ -164,6 +168,33 @@ struct BackupSyncView: View {
         }
     }
 
+    // Personal-trainer fork: keeps noop-export-latest.zip current in the folder (CloudSummaryExport).
+    private var summaryCard: some View {
+        StrandCard(padding: 20, tint: summaryOn && folderLabel != nil ? StrandPalette.accent : nil) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Latest data summary")
+                            .font(StrandFont.body).foregroundStyle(StrandPalette.textPrimary)
+                        Text("Keeps noop-export-latest.zip (the same CSVs as Export CSV) up to date in your folder after each strap sync, so a computer reading that folder always has your latest data.")
+                            .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Toggle("Latest data summary", isOn: $summaryOn)
+                        .labelsHidden().toggleStyle(.switch).tint(StrandPalette.accent)
+                        .disabled(folderLabel == nil)
+                        .onChangeCompat(of: summaryOn) { on in CloudSummaryExport.enabled = on }
+                }
+                Text(summaryLastMs > 0 ? "Last sent: \(relativeTime(summaryLastMs))" : "Not sent yet.")
+                    .font(StrandFont.caption).foregroundStyle(StrandPalette.textTertiary)
+                NoopButton(busy ? "Working…" : "Send summary now",
+                           systemImage: "arrow.up.doc", kind: .secondary, fullWidth: true) { sendSummaryNow() }
+                    .disabled(folderLabel == nil || !summaryOn || busy)
+            }
+        }
+    }
+
     private var restoreCard: some View {
         StrandCard(padding: 20) {
             VStack(alignment: .leading, spacing: 10) {
@@ -239,6 +270,22 @@ struct BackupSyncView: View {
                 alertMessage = ok
                     ? String(localized: "Saved a backup to your folder.")
                     : String(localized: "Backup failed - re-pick the folder and try again.")
+                showAlert = true
+            }
+        }
+    }
+
+    private func sendSummaryNow() {
+        busy = true
+        Task {
+            defer { busy = false }   // any exit, incl. cancellation — see chooseFolder
+            let ok = await CloudSummaryExport.writeIfEnabled(repo: model.repo, force: true)
+            await MainActor.run {
+                summaryLastMs = CloudSummaryExport.lastWriteMs
+                alertTitle = ok ? String(localized: "Summary sent") : String(localized: "Summary problem")
+                alertMessage = ok
+                    ? String(localized: "Saved noop-export-latest.zip to your folder.")
+                    : String(localized: "Couldn't write the summary - re-pick the folder and try again.")
                 showAlert = true
             }
         }

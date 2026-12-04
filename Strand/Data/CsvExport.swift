@@ -33,9 +33,56 @@ enum CsvExport {
 
     @MainActor
     static func run(repo: Repository) async -> ExportResult {
-        guard let store = await repo.storeHandle() else {
-            return .failure("Couldn't open the local store.")
+        do {
+            guard let tmp = try await buildArchive(repo: repo) else {
+                return .failure("Couldn't open the local store.")
+            }
+            let name = defaultName()
+
+            #if os(macOS)
+            // Save panel — DataBackup.runExport precedent (NSSavePanel + .zip content type).
+            let panel = NSSavePanel()
+            panel.title = String(localized: "Export NOOP data as CSV")
+            panel.nameFieldStringValue = name
+            panel.allowedContentTypes = [.zip]
+            panel.canCreateDirectories = true
+            guard panel.runModal() == .OK, let dest = panel.url else {
+                try? FileManager.default.removeItem(at: tmp)
+                return .cancelled
+            }
+
+            // Swap the freshly-written temp zip into place. Deleting the destination before a write that
+            // can throw destroyed the user's previous export on failure (PR #97 review, tigercraft4).
+            // replaceItemAt is atomic on APFS; the original survives a failed write.
+            if FileManager.default.fileExists(atPath: dest.path) {
+                _ = try FileManager.default.replaceItemAt(dest, withItemAt: tmp)
+            } else {
+                try FileManager.default.moveItem(at: tmp, to: dest)
+            }
+            return .exported(dest)
+            #else
+            // iOS: move the staged zip to its user-facing name, then hand it to the system document picker
+            // so the user can save it into Files / iCloud Drive (DataBackup.runExport precedent). Clear any
+            // stale staged copy first.
+            let staged = NoopScratch.file(name)
+            if FileManager.default.fileExists(atPath: staged.path) {
+                try FileManager.default.removeItem(at: staged)
+            }
+            try FileManager.default.moveItem(at: tmp, to: staged)
+            guard let dest = await DocumentPicker.export(staged) else { return .cancelled }
+            return .exported(dest)
+            #endif
+        } catch {
+            return .failure("CSV export failed: \(error.localizedDescription)")
         }
+    }
+
+    /// Builds the WHOOP-format 4-CSV zip in NOOP's scratch folder and returns its URL (nil when the store
+    /// can't be opened). The caller owns the file. Split out of `run` (personal-trainer fork) so
+    /// `CloudSummaryExport` can write the same zip to the Backup & Sync folder without any UI.
+    @MainActor
+    static func buildArchive(repo: Repository) async throws -> URL? {
+        guard let store = await repo.storeHandle() else { return nil }
         // #458: the active∪canonical union ids (active FIRST, so per-row dedup keeps the live copy);
         // a single-canonical install collapses to one id per side and reads byte-identically.
         let importedIds = repo.importedReadIds
@@ -118,7 +165,6 @@ enum CsvExport {
             for s in impSleep + compSleep {
                 endDayByStartTs[s.startTs] = Repository.localDayKey(Date(timeIntervalSince1970: TimeInterval(s.endTs)))
             }
-            let name = defaultName()
 
             // Assembly + serialization + zip deflate run OFF the main actor (mirrors the timelineSeries
             // Task.detached): only Sendable value types (the fetched rows, the precomputed day-key map)
@@ -184,41 +230,9 @@ enum CsvExport {
                 return out
             }.value
 
-            #if os(macOS)
-            // Save panel — DataBackup.runExport precedent (NSSavePanel + .zip content type).
-            let panel = NSSavePanel()
-            panel.title = String(localized: "Export NOOP data as CSV")
-            panel.nameFieldStringValue = name
-            panel.allowedContentTypes = [.zip]
-            panel.canCreateDirectories = true
-            guard panel.runModal() == .OK, let dest = panel.url else {
-                try? FileManager.default.removeItem(at: tmp)
-                return .cancelled
-            }
-
-            // Swap the freshly-written temp zip into place. Deleting the destination before a write that
-            // can throw destroyed the user's previous export on failure (PR #97 review, tigercraft4).
-            // replaceItemAt is atomic on APFS; the original survives a failed write.
-            if FileManager.default.fileExists(atPath: dest.path) {
-                _ = try FileManager.default.replaceItemAt(dest, withItemAt: tmp)
-            } else {
-                try FileManager.default.moveItem(at: tmp, to: dest)
-            }
-            return .exported(dest)
-            #else
-            // iOS: move the staged zip to its user-facing name, then hand it to the system document picker
-            // so the user can save it into Files / iCloud Drive (DataBackup.runExport precedent). Clear any
-            // stale staged copy first.
-            let staged = NoopScratch.file(name)
-            if FileManager.default.fileExists(atPath: staged.path) {
-                try FileManager.default.removeItem(at: staged)
-            }
-            try FileManager.default.moveItem(at: tmp, to: staged)
-            guard let dest = await DocumentPicker.export(staged) else { return .cancelled }
-            return .exported(dest)
-            #endif
+            return tmp
         } catch {
-            return .failure("CSV export failed: \(error.localizedDescription)")
+            throw error
         }
     }
 
